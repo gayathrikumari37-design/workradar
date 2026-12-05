@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Signal, SIGNALS, SOURCE_LABEL, TYPE_LABEL, TEAM, person, initials } from './data'
+import { Signal, Source, SIGNALS, SOURCE_LABEL, TYPE_LABEL, TEAM, person, initials } from './data'
 import { useStore, ago } from './store'
 
 export function Avatar({ id, size = 36 }: { id: string; size?: number }) {
@@ -13,7 +13,9 @@ export function Pop({ label, children, cls = 'btn' }: { label: ReactNode; childr
   const ref = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     const h = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false) }
-    document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h)
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', h); document.addEventListener('keydown', k)
+    return () => { document.removeEventListener('mousedown', h); document.removeEventListener('keydown', k) }
   }, [])
   return (
     <span className="pop" ref={ref}>
@@ -95,10 +97,10 @@ export function Filters({ showPeople = false }: { showPeople?: boolean }) {
   const { sourceFilter, setSourceFilter, personFilter, setPersonFilter, isActive } = useStore()
   const active = SIGNALS.filter(isActive)
   const count = (src: string) => src === 'all' ? active.length : active.filter(s => s.source === src).length
-  const items: [string, string][] = [['all', 'All tools'], ['github', 'GitHub'], ['jira', 'Jira'], ['slack', 'Slack'], ['gmail', 'Gmail']]
+  const items: [Source | 'all', string][] = [['all', 'All tools'], ['github', 'GitHub'], ['jira', 'Jira'], ['slack', 'Slack'], ['gmail', 'Gmail']]
   return (
     <div className="chips">
-      {items.map(([k, l]) => <button key={k} className={'chip' + (sourceFilter === k ? ' on' : '')} onClick={() => setSourceFilter(k as any)}>{l} ({count(k)})</button>)}
+      {items.map(([k, l]) => <button key={k} className={'chip' + (sourceFilter === k ? ' on' : '')} onClick={() => setSourceFilter(k)}>{l} ({count(k)})</button>)}
       {showPeople && (
         <select className="chip sel" value={personFilter} onChange={e => setPersonFilter(e.target.value)} aria-label="Filter by engineer">
           <option value="all">All engineers ({TEAM.length})</option>
