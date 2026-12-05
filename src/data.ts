@@ -31,7 +31,7 @@ export const TYPE_LABEL: Record<SignalType, string> = {
 }
 
 export const PEOPLE: Person[] = [
-  { id: 'marcus', name: 'Marcus Chen', role: 'Senior Engineer', color: '#ea580c' },
+  { id: 'marcus', name: 'Marcus Chen', role: 'Senior Engineer', color: '#0284c7' },
   { id: 'sam', name: 'Sam Patel', role: 'Engineer', color: '#0d9488' },
   { id: 'elena', name: 'Elena Rostova', role: 'Staff Engineer', color: '#b45309' },
   { id: 'aisha', name: 'Aisha Khan', role: 'Engineer', color: '#be185d' },
