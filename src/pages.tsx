@@ -1,22 +1,23 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { SIGNALS, TEAM, SOURCE_LABEL, person, sig, Signal } from './data'
-import { useStore, ago } from './store'
+import { useStore, ago, fmtWhen, ATTENTION_TYPES } from './store'
 import { Avatar, Badge, Empty, Feedback, Filters, SignalCard, SnoozeMenu, AssignMenu } from './components'
 
+/** Ranked, active signals that pass the current source/person filters. */
 function useVisible() {
   const { isActive, ranked, sourceFilter, personFilter } = useStore()
-  return useMemo(() => ranked.filter(s => !s.activity || s.base > 25 || !s.activity).filter(isActive)
-    .filter(s => sourceFilter === 'all' || s.source === sourceFilter)
-    .filter(s => personFilter === 'all' || s.personId === personFilter), [ranked, isActive, sourceFilter, personFilter])
+  return useMemo(() => ranked.filter(s => isActive(s)
+    && (sourceFilter === 'all' || s.source === sourceFilter)
+    && (personFilter === 'all' || s.personId === personFilter)), [ranked, isActive, sourceFilter, personFilter])
 }
 
 /** Mock "AI" briefing generated from the live signal set so it reacts to actions. */
 function buildBriefing(active: Signal[]) {
-  const attention = active.filter(s => ['stale_pr', 'escalation', 'urgent_email', 'overdue'].includes(s.type) && s.base >= 75)
+  const attention = active.filter(s => ATTENTION_TYPES.includes(s.type) && s.base >= 75)
   const blocked = active.filter(s => s.blocker)
   const people = [...new Set(blocked.map(s => s.personId))]
-  const top = active.filter(s => !s.activity || s.type !== 'activity')[0]
+  const top = active.find(s => s.type !== 'activity')
   const lines = [
     top ? `Your single highest-risk item is “${top.title}” — ${top.why.replace(/\.$/, '').toLowerCase()}.` : 'Nothing is on fire — your queue is clear.',
     people.length ? `${people.length} engineer${people.length > 1 ? 's are' : ' is'} blocked (${people.map(p => person(p).name.split(' ')[0]).join(', ')}); the Monday Checkout v2 cut depends on unblocking PR #1847, ENG-412 and ENG-419 together.` : 'No one is currently blocked.',
@@ -26,18 +27,18 @@ function buildBriefing(active: Signal[]) {
 }
 
 export function Dashboard() {
-  const { isActive, ranked, sourceFilter, personFilter, states, now } = useStore()
+  const { isActive, ranked, states, now } = useStore()
   const nav = useNavigate()
   const [loading, setLoading] = useState(false)
   const [gen, setGen] = useState(0)
   const regen = () => { setLoading(true); setTimeout(() => { setLoading(false); setGen(g => g + 1) }, 1100) }
-  const passes = (s: Signal) => isActive(s) && (sourceFilter === 'all' || s.source === sourceFilter) && (personFilter === 'all' || s.personId === personFilter)
-  const all = ranked.filter(passes)
+  const all = useVisible()
+  const visibleIds = useMemo(() => new Set(all.map(s => s.id)), [all])
   const b = buildBriefing(ranked.filter(isActive))
-  const attention = all.filter(s => ['stale_pr', 'escalation', 'urgent_email', 'overdue'].includes(s.type)).slice(0, 3)
+  const attention = all.filter(s => ATTENTION_TYPES.includes(s.type)).slice(0, 3)
   const top = all.filter(s => s.type !== 'activity').slice(0, 3)
   const blocked = all.filter(s => s.blocker).slice(0, 4)
-  const happened = SIGNALS.filter(s => s.activity && s.hoursAgo <= 24 && passes(s)).sort((a, b) => a.hoursAgo - b.hoursAgo)
+  const happened = SIGNALS.filter(s => s.activity && s.hoursAgo <= 24 && visibleIds.has(s.id)).sort((a, b) => a.hoursAgo - b.hoursAgo)
   const snoozedCount = SIGNALS.filter(s => (states[s.id]?.snoozedUntil || 0) > now).length
 
   return (
@@ -92,7 +93,7 @@ export function Dashboard() {
           <div className="card timeline">
             {happened.length ? happened.map(s => (
               <Link key={s.id} to={`/item/${s.id}`} className="tl">
-                <span className="mono tl-time">{s.hoursAgo < 1 ? `${Math.round(s.hoursAgo * 60)}m ago` : `${Math.round(s.hoursAgo)}h ago`}</span>
+                <span className="mono tl-time">{ago(s.hoursAgo)}</span>
                 <span><span className="row-title">{s.title}</span><span className="meta">{SOURCE_LABEL[s.source]} · {s.type === 'activity' ? s.summary : s.status}</span></span>
               </Link>)) : <div className="pad muted">No activity matches your filters.</div>}
           </div>
@@ -157,7 +158,7 @@ function SnoozedAndDone() {
       {parked.map(s => (
         <div className="row" key={s.id}>
           <span className="grow"><Link to={`/item/${s.id}`} className="row-title">{s.title}</Link>
-            <span className="meta mono">{states[s.id]?.done ? 'Done' : `Snoozed until ${new Date(states[s.id]!.snoozedUntil!).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`}</span></span>
+            <span className="meta mono">{states[s.id]?.done ? 'Done' : `Snoozed until ${fmtWhen(states[s.id]!.snoozedUntil!)}`}</span></span>
           <button className="btn small" onClick={() => states[s.id]?.done ? markDone(s.id, false) : unsnooze(s.id)}>{states[s.id]?.done ? 'Reopen' : 'Wake now'}</button>
         </div>))}
     </details>
@@ -172,9 +173,11 @@ export function SearchPage() {
   const maxH = range === '7d' ? 168 : 720
   const base = useMemo(() => q ? SIGNALS.filter(s => s.hoursAgo <= maxH && [s.title, s.summary, s.why, s.project, person(s.personId).name, s.channel || ''].join(' ').toLowerCase().includes(q.toLowerCase())) : [], [q, maxH])
   const results = base.filter(s => src === 'all' || s.source === src)
+  useEffect(() => { if (src !== 'all' && !base.some(s => s.source === src)) setSrc('all') }, [base, src])
   const cnt = (k: string) => base.filter(s => s.source === k).length
   const hl = (t: string) => { if (!q) return t; const i = t.toLowerCase().indexOf(q.toLowerCase()); return i < 0 ? t : <>{t.slice(0, i)}<mark>{t.slice(i, i + q.length)}</mark>{t.slice(i + q.length)}</> }
   const [draft, setDraft] = useState(q)
+  useEffect(() => setDraft(q), [q])
   return (
     <>
       <header className="page-head"><div><h1>Search signals</h1><p className="sub">Find PRs, Jira tickets, Slack discussions and emails across your connected tools.</p></div></header>
@@ -223,7 +226,7 @@ export function Detail() {
         <div>
           <div className="meta mono"><Badge s={s} /> {s.project}{s.channel && ` · ${s.channel}`}</div>
           <h1 style={{ margin: '10px 0 16px' }}>{s.title}</h1>
-          {(st.done || snoozed || st.dismissed) && <div className="notice">{st.done ? '✓ Marked done' : st.dismissed ? 'Dismissed' : `⏰ Snoozed until ${new Date(st.snoozedUntil!).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`}</div>}
+          {(st.done || snoozed || st.dismissed) && <div className="notice">{st.done ? '✓ Marked done' : st.dismissed ? 'Dismissed' : `⏰ Snoozed until ${fmtWhen(st.snoozedUntil!)}`}</div>}
           <div className="why big"><div className="ai-tag">✦ Why this surfaced</div><p>{s.why} {s.blocker && <> <b>{p.name.split(' ')[0]}</b> is blocked: {s.blocker.toLowerCase()}.</>}</p></div>
 
           <div className="card pad">
